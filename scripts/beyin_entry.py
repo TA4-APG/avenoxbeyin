@@ -2448,4 +2448,9 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    # obilisim fork: Görev Zamanlayıcı altında pythonw.exe stdout/stderr vermez (None);
+    # JSON çıktısı yazılırken hata verip görev 1 ile biterdi.
+    for _name in ('stdout', 'stderr'):
+        if getattr(sys, _name) is None:
+            setattr(sys, _name, open(__import__('os').devnull, 'w', encoding='utf-8'))
     raise SystemExit(main())
