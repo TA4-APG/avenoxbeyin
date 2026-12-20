@@ -141,7 +141,9 @@ def human_turn(harness, payload):
     if harness == 'claude':
         entry = os.environ.get('CLAUDE_CODE_ENTRYPOINT', '')
         attended = os.environ.get('CLAUDE_CODE_SESSION_ATTENDED', '').lower()
-        if entry in ('sdk-cli', 'cli') or attended in ('0', 'false'):
+        # obilisim fork: etkileşimli terminal oturumu (entry=cli, attended=1) insan turudur;
+        # sdk-cli ve attended=0 upstream'deki gibi sayılmaz.
+        if entry == 'sdk-cli' or attended in ('0', 'false'):
             return False
         return entry == 'claude-desktop' or attended in ('1', 'true')
     if harness == 'antigravity':

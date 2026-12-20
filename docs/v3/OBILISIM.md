@@ -63,6 +63,13 @@ Last-Session, Threads, Journal) ekler; toplam bütçe istemcinin tam gösterdiğ
 python3 beyin.py bridge --harness claude --project-root ~ --allow-home-root --companion --context-chars 4000 --install
 ```
 
+### Sohbet izi: terminal Claude oturumları
+
+Upstream `chat-trace` pilotu Claude Code terminal oturumlarını (`CLAUDE_CODE_ENTRYPOINT=cli`)
+`CLAUDE_CODE_SESSION_ATTENDED=1` olsa bile saymaz. Fork, etkileşimli terminal oturumunu insan turu
+sayar; `sdk-cli` ve `attended=0` yine sayılmaz. Böylece anlamlı sohbetlerin kısa özetleri
+`knowledge/conversations/` altına girip bütün makinelerde aranabilir olur.
+
 ## Güncelleme
 
 Upstream sürüm bildirimleri bu makinelerde kapalıdır (`preferences --update-notifications off`):
