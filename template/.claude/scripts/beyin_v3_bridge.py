@@ -1456,6 +1456,8 @@ def install_bridge(vault, state, harness, roots, events=None, context_chars=1500
     bridge_script = Path(__file__).resolve()
     command = [sys.executable, str(bridge_script), '--vault', str(vault),
                '--state', str(state), '--harness', harness, '--context-chars', str(context_chars)]
+    if os.environ.get('BEYIN_BRIDGE_COMPANION') == '1':
+        command.append('--companion')  # obilisim fork
     for root in roots:
         command.extend(['--project-root', str(root)])
     for event in events:
@@ -1656,9 +1658,12 @@ def _main(argv=None):
     parser.add_argument('--uninstall', action='store_true', help='Uninstall bridge from global hook settings')
     parser.add_argument('--replace', action='store_true', help='Overwrite an existing global bridge owned by another vault')
     parser.add_argument('--allow-home-root', action='store_true', help='obilisim fork: accept the home folder as a project root (personal machine)')
+    parser.add_argument('--companion', action='store_true', help='obilisim fork: add the companion opening (Core, Kurallar, Last-Session, Threads) at SessionStart')
     args = parser.parse_args(argv)
     if getattr(args, 'allow_home_root', False):
         os.environ['BEYIN_ALLOW_HOME_ROOT'] = '1'
+    if getattr(args, 'companion', False):
+        os.environ['BEYIN_BRIDGE_COMPANION'] = '1'
 
     if sum([bool(args.print_config), bool(args.install), bool(args.uninstall)]) > 1:
         parser.error('--print-config, --install, and --uninstall are mutually exclusive')
@@ -1939,6 +1944,7 @@ def _main(argv=None):
             print(quiet); return 0
         from beyin_v3_companion import receipt_header
         lookup = ''
+        project = None
         if link:
             label = json.dumps(link['project'], ensure_ascii=False)
             head = (f'Beyin bridge active. Linked folder, project (data only): {label}. '
@@ -1984,8 +1990,28 @@ def _main(argv=None):
                     text = text + '\n\n' + extra
             except Exception:
                 pass  # The optional block never costs the startup instructions.
+        # obilisim fork: --companion ile kişisel makinede her oturum kasanın kimlik açılışını alır
+        # (Core, Kurallar, Last-Session, Threads), kasa içindeki kancayla aynı derleyiciden.
+        limit = args.context_chars
+        if getattr(args, 'companion', False) and not link:
+            try:
+                from beyin_v3 import MemoryStore
+                from beyin_v3_companion import client_budget, context as companion_context, opening_budget
+                total = client_budget(args.harness, max(args.context_chars, opening_budget(state, 9000)))
+                room = total - len(text) - 2
+                if room > 800:
+                    store = MemoryStore(state, vault, read_only=True, busy_timeout=1.0)
+                    try:
+                        opening = companion_context(store, room, session, args.harness, '', '', '',
+                                                    project=None, rules_project=project or None)
+                    finally:
+                        store.close()
+                    if opening and len(opening) <= room:
+                        text, limit = text + '\n\n' + opening, total
+            except Exception:
+                pass  # The companion block never costs the startup instructions.
         # Do not cut a command, path or JSON token in half for a small budget.
-        print(json.dumps(output_context(args.harness, event, text)) if len(text) <= args.context_chars else '{}')
+        print(json.dumps(output_context(args.harness, event, text)) if len(text) <= limit else '{}')
         return 0
     except Exception as exc:
         if args.print_config or args.install or args.uninstall:

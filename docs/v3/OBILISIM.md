@@ -52,8 +52,15 @@ oturumunun (çoğu `~` içinde açılır) ortak beyni tanıması için bu bayrak
 ettirir. Dosya sistemi kökü ve bağlama noktaları yine reddedilir; kasa içindeki oturumlar köprü
 dışında kalır (kasanın kendi kancaları çalışır).
 
+### `bridge --companion`
+
+Upstream köprü bilerek yalnız kısa bir talimat verir, companion verisi taşımaz. `--companion`
+SessionStart'ta kasa içi kancayla aynı derleyiciden kimlik açılışını (Core, Kurallar,
+Last-Session, Threads, Journal) ekler; toplam bütçe istemcinin tam gösterdiği sınırın altında kalır
+(Claude Code ~9000 karakter).
+
 ```sh
-python3 beyin.py bridge --harness claude --project-root ~ --allow-home-root --install
+python3 beyin.py bridge --harness claude --project-root ~ --allow-home-root --companion --context-chars 4000 --install
 ```
 
 ## Güncelleme
