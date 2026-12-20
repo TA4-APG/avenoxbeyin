@@ -2376,6 +2376,7 @@ def parser(note_namespace=None, is_json=False, embedded=True):
     bridge.add_argument("--event", choices=("SessionStart", "Stop", "PreCompact", "SessionEnd"), action="append")
     bridge.add_argument("--context-chars", type=int, default=1500)
     bridge.add_argument("--replace", action="store_true", help="Overwrite an existing global bridge owned by another vault")
+    bridge.add_argument("--allow-home-root", action="store_true", help="obilisim fork: accept the home folder as a project root (personal machine)")
     observation = sub.add_parser("observation", help="Keep what the user showed in a session, or write the user's decision on it as a note")
     observation.add_argument("action", choices=("add", "list", "approve", "reject"))
     observation.add_argument("id", nargs="?", help="approve/reject: the observation id that list shows")
@@ -2612,6 +2613,8 @@ def main(argv=None, return_result=False, outside_check=True):
             if sum([bool(args.print_config), bool(args.install), bool(args.uninstall)]) > 1:
                 argument_parser.error("--print-config, --install, and --uninstall are mutually exclusive")
             _ensure_scripts_path()
+            if args.allow_home_root:
+                os.environ["BEYIN_ALLOW_HOME_ROOT"] = "1"
             import beyin_v3_bridge as bridge_mod
             events = list(dict.fromkeys(args.event or bridge_mod.EVENTS))
             if args.harness == "antigravity":

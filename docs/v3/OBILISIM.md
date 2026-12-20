@@ -45,6 +45,17 @@ klasöründeki `devices.json`'dadır (`auto_git`), vault'a yazılmaz.
 Oturum dışındaki değişiklikler için her makinede ayrıca zamanlayıcı aynı komutu çağırır
 (Linux: systemd user timer, Windows: Görev Zamanlayıcı, Hermes: script-only cron).
 
+### `bridge --allow-home-root`
+
+Upstream köprü ev klasörünü proje kökü olarak reddeder. Kişisel makinede her Claude/Codex
+oturumunun (çoğu `~` içinde açılır) ortak beyni tanıması için bu bayrak ev klasörünü açıkça kabul
+ettirir. Dosya sistemi kökü ve bağlama noktaları yine reddedilir; kasa içindeki oturumlar köprü
+dışında kalır (kasanın kendi kancaları çalışır).
+
+```sh
+python3 beyin.py bridge --harness claude --project-root ~ --allow-home-root --install
+```
+
 ## Güncelleme
 
 Upstream sürüm bildirimleri bu makinelerde kapalıdır (`preferences --update-notifications off`):

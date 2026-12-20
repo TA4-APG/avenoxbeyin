@@ -1360,9 +1360,12 @@ def refused_root(root, vault, home=None):
     home = Path(home).expanduser().resolve() if home is not None else Path.home().resolve()
     if root == Path(root.anchor) or os.path.ismount(root):
         return 'filesystem root or mount point'
-    if any(_same_directory(root, p) for p in (home, *home.parents)):
+    # obilisim fork: kişisel makinede ev klasörü açıkça seçilebilir (--allow-home-root).
+    # Kasa içindeki oturumlar eligible()/vault_owned() ile yine köprü dışında kalır.
+    allow_home = os.environ.get('BEYIN_ALLOW_HOME_ROOT') == '1'
+    if any(_same_directory(root, p) for p in (home.parents if allow_home else (home, *home.parents))):
         return 'home directory or one of its parents'
-    if any(_same_directory(root, p) for p in (vault, *vault.parents)):
+    if any(_same_directory(root, p) for p in (vault, *vault.parents)) and not (allow_home and _same_directory(root, home)):
         return 'contains the vault'
     return None
 
@@ -1652,7 +1655,10 @@ def _main(argv=None):
     parser.add_argument('--install', action='store_true', help='Install bridge into global hook settings')
     parser.add_argument('--uninstall', action='store_true', help='Uninstall bridge from global hook settings')
     parser.add_argument('--replace', action='store_true', help='Overwrite an existing global bridge owned by another vault')
+    parser.add_argument('--allow-home-root', action='store_true', help='obilisim fork: accept the home folder as a project root (personal machine)')
     args = parser.parse_args(argv)
+    if getattr(args, 'allow_home_root', False):
+        os.environ['BEYIN_ALLOW_HOME_ROOT'] = '1'
 
     if sum([bool(args.print_config), bool(args.install), bool(args.uninstall)]) > 1:
         parser.error('--print-config, --install, and --uninstall are mutually exclusive')
