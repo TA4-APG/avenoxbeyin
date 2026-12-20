@@ -47,7 +47,7 @@ Oturum dışındaki değişiklikler için her makinede ayrıca zamanlayıcı ayn
 
 ### `bridge --allow-home-root`
 
-Upstream köprü ev klasörünü proje kökü olarak reddeder. Kişisel makinede her Claude/Codex
+Upstream köprü ev klasörünü ve kasayı içeren klasörleri (ör. `Desktop\projects`) proje kökü olarak reddeder. Kişisel makinede her Claude/Codex
 oturumunun (çoğu `~` içinde açılır) ortak beyni tanıması için bu bayrak ev klasörünü açıkça kabul
 ettirir. Dosya sistemi kökü ve bağlama noktaları yine reddedilir; kasa içindeki oturumlar köprü
 dışında kalır (kasanın kendi kancaları çalışır).

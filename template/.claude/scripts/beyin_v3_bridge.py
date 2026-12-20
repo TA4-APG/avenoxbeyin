@@ -1360,12 +1360,12 @@ def refused_root(root, vault, home=None):
     home = Path(home).expanduser().resolve() if home is not None else Path.home().resolve()
     if root == Path(root.anchor) or os.path.ismount(root):
         return 'filesystem root or mount point'
-    # obilisim fork: kişisel makinede ev klasörü açıkça seçilebilir (--allow-home-root).
+    # obilisim fork: kişisel makinede ev klasörü ve kasayı içeren klasör açıkça seçilebilir (--allow-home-root).
     # Kasa içindeki oturumlar eligible()/vault_owned() ile yine köprü dışında kalır.
     allow_home = os.environ.get('BEYIN_ALLOW_HOME_ROOT') == '1'
     if any(_same_directory(root, p) for p in (home.parents if allow_home else (home, *home.parents))):
         return 'home directory or one of its parents'
-    if any(_same_directory(root, p) for p in (vault, *vault.parents)) and not (allow_home and _same_directory(root, home)):
+    if any(_same_directory(root, p) for p in (vault, *vault.parents)) and not allow_home:
         return 'contains the vault'
     return None
 
