@@ -31,7 +31,9 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import stat
+import time
 import subprocess
 import sys
 
@@ -44,6 +46,11 @@ GIT_TIMEOUT = 20
 STASH_PROBE_TIMEOUT = 0.5
 MAX_GITATTRIBUTES_BYTES = 1024 * 1024
 SYNC_TIMEOUT = 60
+# obilisim fork: otomatik git turu (auto_git). Kanca oturum başı/sonunda arka planda
+# `devices --sync-once --commit --push` başlatır; zamanlayıcı da aynı komutu çağırır.
+AUTO_STAMP_FILE = 'devices-auto.stamp'
+AUTO_MIN_INTERVAL = 45
+AUTO_COMMIT_MAX_BYTES = 20 * 1024 * 1024
 DOC = 'docs/v3/DEVICES.md'
 
 _UNION_RULES = (
@@ -129,13 +136,15 @@ def _sync_lock(state):
 # ---------------------------------------------------------------- settings
 
 def default_settings():
-    return {'schema': 1, 'level': 'solo', 'phone_sync': None}
+    return {'schema': 1, 'level': 'solo', 'phone_sync': None, 'auto_git': False}
 
 
 def _valid(data):
     if not isinstance(data, dict) or data.get('schema') != 1:
         return False
     if data.get('level') not in LEVELS or data.get('phone_sync') not in (None, *PHONE_SYNCS):
+        return False
+    if not isinstance(data.get('auto_git', False), bool) or (data.get('auto_git') and data['level'] != 'computers'):
         return False
     return (data['level'] == 'phone') == (data['phone_sync'] is not None)
 
@@ -585,7 +594,12 @@ def normalize(options, state):
         phone_sync = None
     elif not phone_sync:
         raise DevicesError('--level phone needs --phone-sync ' + '|'.join(PHONE_SYNCS))
-    return {**stored, 'schema': 1, 'level': level, 'phone_sync': phone_sync}
+    auto_git = options.get('auto_git') if options.get('auto_git') is not None else bool(stored.get('auto_git', False))
+    if auto_git and level != 'computers':
+        if options.get('auto_git'):
+            raise DevicesError('--auto-git on needs --level computers')
+        auto_git = False
+    return {**stored, 'schema': 1, 'level': level, 'phone_sync': phone_sync, 'auto_git': bool(auto_git)}
 
 
 def _archive_union_scope():
@@ -799,8 +813,106 @@ def _incoming_unsafe(vault, target):
     return [{'path': path, 'reason': reason} for path, reason in sorted(unsafe.items())]
 
 
-def sync_once(vault, state, *, push=False, sync_callback=None):
-    """Run one bounded Git fetch/rebase + local index sync turn for `computers` level."""
+def device_name():
+    """obilisim fork: commit'lerde görünen makine adı (BEYIN_DEVICE_NAME ya da hostname)."""
+    name = os.environ.get('BEYIN_DEVICE_NAME') or socket.gethostname() or 'bilinmeyen'
+    return re.sub(r'[^A-Za-z0-9._-]+', '-', name).strip('-.')[:48] or 'bilinmeyen'
+
+
+def _auto_commit(vault):
+    """obilisim fork: kirli çalışma ağacını makine adıyla tek commit'e alır.
+
+    .gitignore'a uyar; başlatıcı dosyaları (kök *.py, node_modules, __pycache__ …), Yakala'nın
+    yerel klasörlerini ve AUTO_COMMIT_MAX_BYTES üstü dosyaları commit'e almaz, `skipped` ile bildirir.
+    Dönüş: {'committed': int, 'skipped': [...]} ya da {'error': str}."""
+    listed = _git(vault, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames')
+    if listed.returncode != 0:
+        return {'error': _short_err(listed)}
+    paths, skipped = [], []
+    for entry in listed.stdout.split('\0'):
+        if len(entry) < 4:
+            continue
+        code, path = entry[:2], entry[3:]
+        added = code == '??' or 'A' in code
+        reason = None if 'D' in code else _incoming_reason(path, added)
+        if reason is None and 'D' not in code:
+            try:
+                full = Path(vault) / path
+                if full.is_symlink():
+                    reason = 'link'
+                elif full.is_file() and full.stat().st_size > AUTO_COMMIT_MAX_BYTES:
+                    reason = 'too_large'
+            except OSError:
+                reason = 'unreadable'
+        if reason:
+            skipped.append({'path': path, 'reason': reason})
+        else:
+            paths.append(path)
+    if not paths:
+        return {'committed': 0, 'skipped': skipped}
+    added = _git(vault, 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul',
+                 stdin='\0'.join(paths) + '\0', timeout=SYNC_TIMEOUT)
+    if added.returncode != 0:
+        return {'error': _short_err(added)}
+    staged = _git(vault, 'diff', '--cached', '--name-only', '-z')
+    count = len([p for p in staged.stdout.split('\0') if p])
+    if not count:
+        return {'committed': 0, 'skipped': skipped}
+    name = device_name()
+    stamp = datetime.now().astimezone().strftime('%Y-%m-%d %H:%M')
+    done = _git(vault, '-c', 'user.name=beyin@' + name, '-c', 'user.email=' + name + '@beyin.local',
+                '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify',
+                '-m', 'beyin(' + name + '): otomatik kayıt ' + stamp + ' (' + str(count) + ' dosya)',
+                timeout=SYNC_TIMEOUT)
+    if done.returncode != 0:
+        return {'error': _short_err(done)}
+    return {'committed': count, 'skipped': skipped}
+
+
+def auto_enabled(state):
+    """obilisim fork: bu makinede otomatik git turu açık mı."""
+    settings, valid = read_settings(state)
+    return bool(valid and settings['level'] == 'computers' and settings.get('auto_git'))
+
+
+def auto_due(state, *, min_interval=AUTO_MIN_INTERVAL, claim=True):
+    """obilisim fork: son otomatik turdan beri min_interval saniye geçtiyse True (ve damgayı alır)."""
+    stamp = Path(state) / AUTO_STAMP_FILE
+    try:
+        if time.time() - stamp.stat().st_mtime < min_interval:
+            return False
+    except OSError:
+        pass
+    if claim:
+        try:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text(datetime.now(timezone.utc).isoformat(timespec='seconds') + '\n', encoding='utf-8')
+        except OSError:
+            return False
+    return True
+
+
+def spawn_auto_sync(vault, state, cli):
+    """obilisim fork: `devices --sync-once --commit --push` turunu ayrık süreçte başlatır.
+
+    `cli` kurulu beyin_v3_cli.py yoludur. Hiçbir kanca bu süreci beklemez; kilit (devices-sync.lock)
+    aynı anda iki turu engeller."""
+    command = [sys.executable, str(cli), '--vault', str(vault), '--state', str(state),
+               'devices', '--sync-once', '--commit', '--push']
+    options = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL,
+               'stderr': subprocess.DEVNULL, 'close_fds': True, 'cwd': str(state)}
+    if os.name == 'nt':
+        options['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    else:
+        options['start_new_session'] = True
+    return subprocess.Popen(command, **options)
+
+
+def sync_once(vault, state, *, push=False, sync_callback=None, commit=False):
+    """Run one bounded Git fetch/rebase + local index sync turn for `computers` level.
+
+    obilisim fork: commit=True kirli ağacı önce makine adıyla commit'ler; rebase çakışırsa
+    rebase'i geri alır (ağaç yarım kalmaz), yerel commit korunur ve `conflict` döner."""
     vault, state = Path(vault), Path(state)
     settings, valid = read_settings(state)
     if not valid or settings['level'] != 'computers':
@@ -808,7 +920,7 @@ def sync_once(vault, state, *, push=False, sync_callback=None):
                            'beyin.py devices --apply --level computers')
     try:
         with _sync_lock(state):
-            result = _run_sync_once(vault, state, push=push, sync_callback=sync_callback)
+            result = _run_sync_once(vault, state, push=push, sync_callback=sync_callback, commit=commit)
             stash_count = _stash_count(vault, known_repo=True)
     except _BusyLockError as exc:
         result = {'status': 'busy', 'pushed': False, 'rebased': False, 'message': str(exc)}
@@ -819,7 +931,7 @@ def sync_once(vault, state, *, push=False, sync_callback=None):
     return result
 
 
-def _run_sync_once(vault, state, *, push, sync_callback):
+def _run_sync_once(vault, state, *, push, sync_callback, commit=False):
     comp = _computers_readiness(vault)
     if not comp['git_available']:
         raise DevicesError('git is required for devices --sync-once')
@@ -846,10 +958,23 @@ def _run_sync_once(vault, state, *, push, sync_callback):
     if not comp['upstream']:
         raise DevicesError('current branch has no upstream; run: git branch --set-upstream-to=origin/' + comp['branch'])
 
+    auto = None
+    if commit:
+        auto = _auto_commit(vault)
+        if auto.get('error'):
+            result = {'status': 'commit_failed', 'pushed': False, 'rebased': False,
+                      'message': auto['error'],
+                      'recovery_steps': ['Inspect `git status` in the vault and commit manually.']}
+            _write_last_sync(state, result)
+            return result
     status_out = _git(vault, 'status', '--porcelain')
     if status_out.returncode != 0:
         raise DevicesError(_short_err(status_out))
     dirty_lines = [line.strip() for line in status_out.stdout.splitlines() if line.strip()]
+    if auto and auto.get('skipped'):
+        skipped_paths = {item['path'] for item in auto['skipped']}
+        dirty_lines = [line for line in dirty_lines
+                       if line.split(' ', 1)[-1].strip().strip('"') not in skipped_paths]
     if dirty_lines:
         result = {
             'status': 'dirty_worktree',
@@ -898,9 +1023,28 @@ def _run_sync_once(vault, state, *, push, sync_callback):
             }
             _write_last_sync(state, result)
             return result
-        rebased_proc = _git(vault, 'rebase', target, timeout=SYNC_TIMEOUT)
+        rebased_proc = _git(vault, 'rebase', *(('--autostash',) if commit else ()), target, timeout=SYNC_TIMEOUT)
         if rebased_proc.returncode != 0:
             conflicts = _unmerged_files(vault)
+            if commit:
+                # obilisim fork: arka plan turu ağacı yarım rebase'de bırakmaz.
+                aborted = _git(vault, 'rebase', '--abort', timeout=SYNC_TIMEOUT)
+                result = {
+                    'status': 'conflict',
+                    'phase': 'rebase',
+                    'aborted': aborted.returncode == 0,
+                    'ahead_before': ahead_before,
+                    'behind_before': behind_before,
+                    'conflicts': conflicts,
+                    'pushed': False,
+                    'rebased': False,
+                    'recovery_steps': [
+                        'Automatic sync rolled the rebase back; local commits are kept.',
+                        'Resolve by hand: git pull --rebase, fix the listed files, git add, git rebase --continue, then beyin.py devices --sync-once --push.',
+                    ],
+                }
+                _write_last_sync(state, result)
+                return result
             result = {
                 'status': 'conflict',
                 'phase': 'rebase',
@@ -993,5 +1137,9 @@ def _run_sync_once(vault, state, *, push, sync_callback):
     }
     if sync_summary is not None:
         result['sync'] = sync_summary
+    if auto is not None:
+        result['committed'] = auto.get('committed', 0)
+        if auto.get('skipped'):
+            result['skipped'] = auto['skipped'][:UNSAFE_LIST_LIMIT]
     _write_last_sync(state, result)
     return result

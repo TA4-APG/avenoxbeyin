@@ -2246,6 +2246,9 @@ def parser(note_namespace=None, is_json=False, embedded=True):
     devices.add_argument("--level", choices=["solo", "phone", "computers"], help="solo: one computer; phone: + phone/tablet via file sync; computers: multiple computers via Git")
     devices.add_argument("--phone-sync", choices=["icloud", "obsidian-sync", "other"], help="How the phone sees the vault")
     devices.add_argument("--push", action="store_true", help="With --sync-once: push local commits after a clean rebase and local sync")
+    # obilisim fork: otomatik git turu
+    devices.add_argument("--commit", action="store_true", help="With --sync-once: commit local vault changes under this device name first; a conflicting rebase is rolled back")
+    devices.add_argument("--auto-git", choices=["on", "off"], help="With --plan/--apply at --level computers: hooks run --sync-once --commit --push in the background at session start/end")
     context = sub.add_parser("context", help="Retrieve source-backed shared context")
     context.add_argument("--compact-json", action="store_true", help="Use compact UTF-8 when displaying the result as JSON")
     context.add_argument("query", nargs="?", help="Query; alternatively use --file")
@@ -3939,12 +3942,15 @@ def main(argv=None, return_result=False, outside_check=True):
         elif args.command == "devices":
             _ensure_scripts_path()
             import beyin_v3_devices as devices_mod
-            options = {"level": args.level, "phone_sync": args.phone_sync}
+            options = {"level": args.level, "phone_sync": args.phone_sync,
+                       "auto_git": None if args.auto_git is None else args.auto_git == "on"}
             given = [name for name, value in options.items() if value is not None]
             if given and not (args.plan or args.apply):
                 raise ValueError("--" + given[0].replace("_", "-") + " is only valid with --plan or --apply")
             if args.push and not args.sync_once:
                 raise ValueError("--push is only valid with --sync-once")
+            if args.commit and not args.sync_once:
+                raise ValueError("--commit is only valid with --sync-once")
             if args.detect:
                 result = devices_mod.detect(vault, state)
             elif args.plan:
@@ -3954,7 +3960,8 @@ def main(argv=None, return_result=False, outside_check=True):
             elif args.sync_once:
                 def _run_local_sync():
                     return load_sync()(vault, state).sync()
-                result = devices_mod.sync_once(vault, state, push=bool(args.push), sync_callback=_run_local_sync)
+                result = devices_mod.sync_once(vault, state, push=bool(args.push), sync_callback=_run_local_sync,
+                                               **({"commit": True} if args.commit else {}))
             else:
                 result = devices_mod.status(vault, state)
         elif args.command == "context":
@@ -4288,7 +4295,7 @@ def main(argv=None, return_result=False, outside_check=True):
         exit_code = 0
         if (args.command == "devices" and args.sync_once and isinstance(result, dict)
                 and result.get("status") in ("conflict", "dirty_worktree", "busy", "push_rejected", "sync_degraded",
-                                         "unsafe_incoming")):
+                                         "unsafe_incoming", "commit_failed")):
             exit_code = 2
         if return_result:
             return result, exit_code

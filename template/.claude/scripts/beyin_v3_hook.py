@@ -2166,6 +2166,15 @@ def main(*, grant_origin=None, gate=None):
             if held:
                 warnings.append(held)
                 notice = held + '\n' + notice
+        # obilisim fork: ortak kasa — oturum başı/sonu arka planda git turu (devices auto_git).
+        if event in ('SessionStart', 'Stop', 'PreCompact', 'SessionEnd') and os.environ.get('BEYIN_V3_NO_SPAWN') != '1':
+            try:
+                import beyin_v3_devices as _devices
+                if _devices.auto_enabled(state) and _devices.auto_due(
+                        state, min_interval=5 if event in ('SessionStart', 'SessionEnd') else _devices.AUTO_MIN_INTERVAL):
+                    _devices.spawn_auto_sync(vault, state, Path(__file__).resolve().with_name('beyin_v3_cli.py'))
+            except Exception:
+                pass
         if not settings['auto_sync']:
             print(json.dumps(response(notice)) if notice else quiet(args.harness, event))
             return
